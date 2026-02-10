@@ -1,0 +1,14 @@
+{
+  "name": "wavecount-stock-api",
+  "version": "1.0.0",
+  "description": "Stock price API for The Wave Count portfolio tracker",
+  "main": "api/stocks.js",
+  "scripts": {
+    "dev": "vercel dev",
+    "deploy": "vercel --prod"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@vercel/node": "^3.0.0"
+  }
+}
