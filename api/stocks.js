@@ -1,89 +1,82 @@
 // Vercel Serverless Function - Stock Price API
-// This avoids CORS issues by fetching from backend
-
 export default async function handler(req, res) {
-  // Enable CORS
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   
-  if (req.method === 'OPTIONS') {
-    return res.status(200).end();
-  }
+  if (req.method === 'OPTIONS') return res.status(200).end();
 
-  const { ticker, tickers } = req.query;
-  
+  const { ticker, tickers, history, from } = req.query;
+
   try {
-    // Handle single ticker
+    // Historical data for a single ticker since a start date
+    if (history && ticker) {
+      const data = await fetchHistoricalPrices(ticker, from);
+      return res.status(200).json(data);
+    }
+
+    // Single ticker current price
     if (ticker) {
       const price = await fetchStockPrice(ticker);
-      if (price) {
-        return res.status(200).json({ 
-          ticker, 
-          price,
-          timestamp: new Date().toISOString()
-        });
-      } else {
-        return res.status(404).json({ error: `Price not found for ${ticker}` });
-      }
+      if (price) return res.status(200).json({ ticker, price, timestamp: new Date().toISOString() });
+      return res.status(404).json({ error: `Price not found for ${ticker}` });
     }
-    
-    // Handle multiple tickers
+
+    // Multiple tickers current prices
     if (tickers) {
       const tickerList = tickers.split(',');
       const results = {};
-      
       for (const t of tickerList) {
         const price = await fetchStockPrice(t.trim());
-        if (price) {
-          results[t.trim()] = price;
-        }
+        if (price) results[t.trim()] = price;
       }
-      
-      return res.status(200).json({
-        prices: results,
-        timestamp: new Date().toISOString()
-      });
+      return res.status(200).json({ prices: results, timestamp: new Date().toISOString() });
     }
-    
-    return res.status(400).json({ error: 'Missing ticker or tickers parameter' });
-    
+
+    return res.status(400).json({ error: 'Missing parameters' });
+
   } catch (error) {
     console.error('API Error:', error);
     return res.status(500).json({ error: 'Internal server error' });
   }
 }
 
+// Fetch current price
 async function fetchStockPrice(ticker) {
   try {
-    // Try Yahoo Finance first
-    const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?interval=1d&range=1d`;
-    const response = await fetch(yahooUrl);
+    const response = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?interval=1d&range=1d`);
     const data = await response.json();
-    
-    if (data.chart && data.chart.result && data.chart.result[0]) {
-      const price = data.chart.result[0].meta.regularMarketPrice;
-      console.log(`Fetched ${ticker}: $${price}`);
-      return price;
+    if (data.chart?.result?.[0]?.meta?.regularMarketPrice) {
+      return data.chart.result[0].meta.regularMarketPrice;
     }
-    
-    // Fallback to alternative APIs if Yahoo fails
-    console.log(`Yahoo failed for ${ticker}, trying alternatives...`);
-    
-    // Try Finnhub (free tier)
-    const finnhubKey = 'demo'; // Replace with actual key if needed
-    const finnhubUrl = `https://finnhub.io/api/v1/quote?symbol=${ticker}&token=${finnhubKey}`;
-    const finnhubResponse = await fetch(finnhubUrl);
-    const finnhubData = await finnhubResponse.json();
-    
-    if (finnhubData.c && finnhubData.c > 0) {
-      console.log(`Fetched ${ticker} from Finnhub: $${finnhubData.c}`);
-      return finnhubData.c;
-    }
-    
-  } catch (error) {
-    console.error(`Error fetching ${ticker}:`, error);
-  }
-  
+  } catch (e) { console.error(e); }
   return null;
+}
+
+// Fetch historical daily prices from a start date until today
+async function fetchHistoricalPrices(ticker, fromDate) {
+  try {
+    const startTs = fromDate ? Math.floor(new Date(fromDate).getTime() / 1000) : Math.floor(Date.now() / 1000) - 86400 * 365;
+    const endTs = Math.floor(Date.now() / 1000);
+
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?interval=1d&period1=${startTs}&period2=${endTs}`;
+    const response = await fetch(url);
+    const data = await response.json();
+
+    if (!data.chart?.result?.[0]) return { ticker, history: [] };
+
+    const result = data.chart.result[0];
+    const timestamps = result.timestamp || [];
+    const closes = result.indicators?.quote?.[0]?.close || [];
+
+    const history = timestamps.map((ts, i) => ({
+      date: new Date(ts * 1000).toISOString().split('T')[0],
+      price: closes[i] ? parseFloat(closes[i].toFixed(2)) : null
+    })).filter(d => d.price !== null);
+
+    return { ticker, history };
+  } catch (e) {
+    console.error('History error:', e);
+    return { ticker, history: [] };
+  }
 }
